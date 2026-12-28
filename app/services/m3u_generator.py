@@ -3,7 +3,7 @@
 import logging
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from app.services.xtream_api import fetch_series_episodes
+from app.services.xtream_api import episode_version, fetch_series_episodes
 from app.utils import encode_url, group_matches
 
 logger = logging.getLogger(__name__)
@@ -126,6 +126,7 @@ def generate_m3u_playlist(
                             username,
                             password,
                             s.get("series_id"),
+                            version=episode_version(s),
                         ): s.get("series_id")
                         for s in series_to_fetch
                     }
@@ -408,7 +409,9 @@ def generate_episodes_playlist(
 
     Args:
         series_ids: list of series IDs to fetch episodes for
-        series_meta: dict mapping series_id -> {"name": ..., "category_id": ...}
+        series_meta: dict mapping series_id -> {"name": ..., "category_id": ...,
+            "version": ...}; version (from episode_version) lets cached episode
+            lists be reused until the series changes
         category_names: dict mapping category_id -> category_name
     """
     if not series_ids:
@@ -419,7 +422,10 @@ def generate_episodes_playlist(
     episodes_map = {}
     with ThreadPoolExecutor(max_workers=5) as executor:
         futures = {
-            executor.submit(fetch_series_episodes, url, username, password, sid): sid
+            executor.submit(
+                fetch_series_episodes, url, username, password, sid,
+                version=series_meta.get(str(sid), {}).get("version"),
+            ): sid
             for sid in series_ids
         }
         for future in as_completed(futures):

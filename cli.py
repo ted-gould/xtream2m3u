@@ -29,6 +29,7 @@ import json as _json
 
 from app.services import (
     cache,
+    episode_version,
     fetch_categories_and_channels,
     fetch_series_listing,
     generate_episodes_playlist,
@@ -169,7 +170,11 @@ def main():
             print(f"Failed to fetch series listing: {error_json}", file=sys.stderr)
             sys.exit(1)
         series_meta = {
-            str(s.get("series_id")): {"name": s.get("name"), "category_id": s.get("category_id")}
+            str(s.get("series_id")): {
+                "name": s.get("name"),
+                "category_id": s.get("category_id"),
+                "version": episode_version(s),
+            }
             for s in listing
         }
         m3u = generate_episodes_playlist(

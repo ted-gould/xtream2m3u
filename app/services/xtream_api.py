@@ -8,7 +8,12 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import requests
 from fake_useragent import UserAgent
 
+from . import cache
 from .cache import cached_fetch
+
+# The series list is the index that says which series are new or changed, so
+# it is always fetched fresh (the cached copy is only a fallback).
+FRESH = {"prefer_fresh": True}
 
 logger = logging.getLogger(__name__)
 
@@ -107,11 +112,12 @@ def validate_xtream_credentials(url, username, password):
 
 def fetch_api_endpoint(url_info):
     """Fetch a single API endpoint - used for concurrent requests"""
-    url, name, timeout = url_info
+    url, name, timeout, *rest = url_info
+    cache_options = rest[0] if rest else {}
     try:
         logger.info(f"🚀 Fetching {name}...")
         start_time = time.time()
-        data = cached_fetch(url, lambda u: fetch_api_data(u, timeout=timeout), label=name)
+        data = cached_fetch(url, lambda u: fetch_api_data(u, timeout=timeout), label=name, **cache_options)
         end_time = time.time()
 
         if isinstance(data, list):
@@ -124,14 +130,37 @@ def fetch_api_endpoint(url_info):
         return name, None
 
 
-def fetch_series_episodes(url, username, password, series_id):
-    """Fetch episodes for a specific series"""
+def episode_version(series):
+    """The version of a series' episode list, from its entry in get_series.
+
+    Xtream panels bump last_modified when episodes change. Returns None when
+    the provider doesn't send a usable value.
+    """
+    value = series.get("last_modified") if isinstance(series, dict) else None
+    if value in (None, "", "0", 0):
+        return None
+    return str(value)
+
+
+def fetch_series_episodes(url, username, password, series_id, version=None):
+    """Fetch episodes for a specific series
+
+    version is the series' last_modified (see episode_version). With it, the
+    episode list is reused until the series changes; a new or changed series is
+    fetched straight away. A randomized safety refresh still runs in the
+    background now and then, in case the provider forgets to bump it.
+    Without a version, the normal time-based cache refresh applies.
+    """
     api_url = f"{url}/player_api.php?username={username}&password={password}&action=get_series_info&series_id={series_id}"
     start_time = time.time()
     try:
         # Use a shorter timeout for individual series as we might fetch many
         data = cached_fetch(
-            api_url, lambda u: fetch_api_data(u, timeout=20), label=f"episodes for series {series_id}"
+            api_url,
+            lambda u: fetch_api_data(u, timeout=20),
+            label=f"episodes for series {series_id}",
+            version=version,
+            refresh_after=cache.episode_safety_refresh() if version else None,
         )
 
         # Check if we got a valid response with episodes
@@ -197,7 +226,7 @@ def fetch_categories_and_channels(
                 logger.warning("🐌 Fetching massive series list for M3U generation...")
                 api_endpoints.append(
                     (f"{url}/player_api.php?username={username}&password={password}&action=get_series",
-                     "series", 240),
+                     "series", 240, FRESH),
                 )
 
         # Fetch all endpoints concurrently using ThreadPoolExecutor
@@ -322,7 +351,7 @@ def fetch_series_listing(url, username, password):
         (f"{url}/player_api.php?username={username}&password={password}&action=get_series_categories",
          "series_categories", 60),
         (f"{url}/player_api.php?username={username}&password={password}&action=get_series",
-         "series", 240),
+         "series", 240, FRESH),
     ]
 
     results = {}

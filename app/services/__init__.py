@@ -2,6 +2,7 @@
 from . import cache
 from .m3u_generator import generate_episodes_playlist, generate_m3u_playlist
 from .xtream_api import (
+    episode_version,
     fetch_api_data,
     fetch_categories_and_channels,
     fetch_series_episodes,
@@ -11,6 +12,7 @@ from .xtream_api import (
 
 __all__ = [
     'cache',
+    'episode_version',
     'fetch_api_data',
     'validate_xtream_credentials',
     'fetch_categories_and_channels',

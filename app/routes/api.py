@@ -8,6 +8,7 @@ from flask import Blueprint, Response, current_app, jsonify, request
 
 from app.services import (
     fetch_api_data,
+    episode_version,
     fetch_categories_and_channels,
     fetch_series_listing,
     generate_episodes_playlist,
@@ -358,6 +359,7 @@ def get_episodes():
             "name": s.get("name"),
             "category_id": s.get("category_id"),
             "cover": s.get("cover"),
+            "version": episode_version(s),
         }
         for s in series
     }
