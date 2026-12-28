@@ -16,6 +16,10 @@ logger = logging.getLogger(__name__)
 
 proxy_bp = Blueprint('proxy', __name__)
 
+# Channel logos rarely change: let players and any reverse proxy keep them for
+# 3 days instead of asking us (and the provider) again on every screen.
+IMAGE_CACHE_CONTROL = "public, max-age=259200"
+
 
 @proxy_bp.route("/image-proxy/<path:image_url>")
 def proxy_image(image_url):
@@ -33,7 +37,9 @@ def proxy_image(image_url):
             logger.error(f"Invalid content type for image: {content_type}")
             return Response("Invalid image type", status=415)
 
-        return generate_streaming_response(response, content_type)
+        return generate_streaming_response(
+            response, content_type, extra_headers={"Cache-Control": IMAGE_CACHE_CONTROL}
+        )
     except requests.Timeout:
         return Response("Image fetch timeout", status=504)
     except requests.HTTPError as e:

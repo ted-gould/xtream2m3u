@@ -8,6 +8,7 @@ from flask import Blueprint, Response, current_app, jsonify, request
 
 from app.services import (
     fetch_api_data,
+    episode_version,
     fetch_categories_and_channels,
     fetch_series_listing,
     generate_episodes_playlist,
@@ -113,6 +114,14 @@ def get_categories():
     return json.dumps(categories), 200, {"Content-Type": "application/json"}
 
 
+# The guide is fetched fresh from the provider on every request (it changes
+# daily), but players may reuse a copy for an hour instead of re-downloading.
+XMLTV_HEADERS = {
+    "Content-Disposition": "attachment; filename=guide.xml",
+    "Cache-Control": "public, max-age=3600",
+}
+
+
 @api_bp.route("/xmltv", methods=["GET"])
 def generate_xmltv():
     """Generate a filtered XMLTV file from the Xtream API"""
@@ -139,7 +148,7 @@ def generate_xmltv():
     # If not proxying, return the original XMLTV
     if not proxy_url:
         return Response(
-            xmltv_data, mimetype="application/xml", headers={"Content-Disposition": "attachment; filename=guide.xml"}
+            xmltv_data, mimetype="application/xml", headers=XMLTV_HEADERS
         )
 
     # Replace image URLs in the XMLTV content with proxy URLs
@@ -152,7 +161,7 @@ def generate_xmltv():
 
     # Return the XMLTV data
     return Response(
-        xmltv_data, mimetype="application/xml", headers={"Content-Disposition": "attachment; filename=guide.xml"}
+        xmltv_data, mimetype="application/xml", headers=XMLTV_HEADERS
     )
 
 
@@ -218,7 +227,7 @@ def generate_m3u():
     categories, streams, error_json, error_code = fetch_categories_and_channels(
         url, username, password,
         include_live=include_live, include_vod=include_vod, include_series=include_series,
-        for_m3u=True,
+        for_m3u=True, wanted_groups=wanted_groups,
     )
     if error_json:
         return error_json, error_code, {"Content-Type": "application/json"}
@@ -350,6 +359,7 @@ def get_episodes():
             "name": s.get("name"),
             "category_id": s.get("category_id"),
             "cover": s.get("cover"),
+            "version": episode_version(s),
         }
         for s in series
     }

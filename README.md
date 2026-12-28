@@ -111,6 +111,26 @@ The easiest way to use xtream2m3u is via the web interface at `http://localhost:
 *   `PORT`: [Optional] Port to run the server on (default: 5000).
 *   `XTREAM_URL`, `XTREAM_USERNAME`, `XTREAM_PASSWORD`: [CLI only] Credentials read by `cli.py` when the matching flags aren't passed.
 
+### Caching
+Responses from your provider are cached on disk and shared by all server workers and `cli.py`. Entries are kept for 3 days after they were last fetched, and errors are never cached. Each kind of data is treated differently:
+
+*   **Series list:** fetched fresh on every request, because it says which series are new or changed. The cached copy is only used if the provider fails.
+*   **Episode lists:** keyed by the series' `last_modified` value from the series list. An unchanged series reuses its cached episodes; a new or changed series is fetched straight away, so new episodes appear the same night. In case a provider doesn't update `last_modified`, each entry is also refreshed in the background at a random time 1 to 2.5 days after it was fetched, so only part of the catalog is re-checked each night. Series without a `last_modified` value use the time-based rule below.
+*   **Everything else** (live and VOD lists, categories): once an entry is about an hour old (randomized by ±20% so entries don't all expire together), the next request still gets the cached copy straight away, and a new one is fetched in the background. A nightly run is therefore quick, and this data is at most a day old.
+*   **Not cached on the server:** the XMLTV guide, because it changes daily, and the login check.
+
+When `wanted_groups` is set, the movie and series lists are fetched only for the categories your filter keeps (using the provider's `category_id` option), instead of downloading the whole catalog and discarding most of it. Each category gets its own cache entry and its own randomized refresh time. The full list is still used when the filter keeps more than half the categories of a type, when a pattern would also match "Uncategorized", when a category fetch fails, or when the provider turns out to ignore `category_id`.
+
+*   `CACHE_ENABLED`: Set to `false` to turn the cache off (default: `true`).
+*   `CACHE_DIR`: Where the cache is stored (default: the system temp dir, `/app/cache` in Docker).
+*   `CACHE_TTL`: Seconds an entry is kept after it was last fetched (default: `259200`, 3 days). The episode safety refresh runs between 1/3 and 5/6 of this.
+*   `CACHE_REFRESH_AFTER`: Age in seconds (±20%) after which a cached list is refreshed in the background (default: `3600`).
+*   `CACHE_SIZE_LIMIT_MB`: Disk cap for the cache; least recently used entries are removed first (default: `2048`).
+
+When `cli.py` serves stale data, it writes the playlist first and then waits for the background refreshes to finish before it exits.
+
+Proxied logos are sent with `Cache-Control: public, max-age=259200` and the XMLTV guide with `max-age=3600`, so players and reverse proxies can reuse them.
+
 ### Command-Line Interface
 The `cli.py` script generates playlists without needing the web server running. It accepts the same filter options as the `/m3u` endpoint, reads credentials from environment variables (or flags), and writes the playlist to stdout or a file.
 

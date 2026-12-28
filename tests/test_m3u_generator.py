@@ -31,7 +31,7 @@ class TestM3UGenerator(unittest.TestCase):
             {"id": "ep3", "episode_num": 1, "title": "Ep 3", "container_extension": "mp4", "season": 2}
         ]
 
-        def mock_fetch(url, username, password, series_id):
+        def mock_fetch(url, username, password, series_id, version=None):
             return series_id, episodes_list
 
         with patch('app.services.m3u_generator.fetch_series_episodes', side_effect=mock_fetch):
@@ -76,7 +76,7 @@ class TestM3UGenerator(unittest.TestCase):
             {"id": "epX", "episode_num": 1, "title": "Ep X", "container_extension": "mp4"}
         ]
 
-        def mock_fetch(url, username, password, series_id):
+        def mock_fetch(url, username, password, series_id, version=None):
             return series_id, episodes_list
 
         with patch('app.services.m3u_generator.fetch_series_episodes', side_effect=mock_fetch):
@@ -133,7 +133,7 @@ class TestM3UGenerator(unittest.TestCase):
             }
         ]
 
-        def mock_fetch(url, username, password, series_id):
+        def mock_fetch(url, username, password, series_id, version=None):
             return series_id, episodes_list
 
         with patch('app.services.m3u_generator.fetch_series_episodes', side_effect=mock_fetch):

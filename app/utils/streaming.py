@@ -35,7 +35,7 @@ def stream_request(url, headers=None, timeout=30):
     return requests.get(url, stream=True, headers=headers, timeout=(10, timeout))
 
 
-def generate_streaming_response(response, content_type=None):
+def generate_streaming_response(response, content_type=None, extra_headers=None):
     """Generate a streaming response with appropriate headers"""
     if not content_type:
         content_type = response.headers.get("Content-Type", "application/octet-stream")
@@ -71,6 +71,8 @@ def generate_streaming_response(response, content_type=None):
         "Access-Control-Allow-Origin": "*",
         "Content-Type": content_type,
     }
+    if extra_headers:
+        headers.update(extra_headers)
 
     # Add content length if available and not using chunked transfer
     if "Content-Length" in response.headers and "Transfer-Encoding" not in response.headers:
