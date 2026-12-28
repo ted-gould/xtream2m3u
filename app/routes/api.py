@@ -113,6 +113,14 @@ def get_categories():
     return json.dumps(categories), 200, {"Content-Type": "application/json"}
 
 
+# The guide is fetched fresh from the provider on every request (it changes
+# daily), but players may reuse a copy for an hour instead of re-downloading.
+XMLTV_HEADERS = {
+    "Content-Disposition": "attachment; filename=guide.xml",
+    "Cache-Control": "public, max-age=3600",
+}
+
+
 @api_bp.route("/xmltv", methods=["GET"])
 def generate_xmltv():
     """Generate a filtered XMLTV file from the Xtream API"""
@@ -139,7 +147,7 @@ def generate_xmltv():
     # If not proxying, return the original XMLTV
     if not proxy_url:
         return Response(
-            xmltv_data, mimetype="application/xml", headers={"Content-Disposition": "attachment; filename=guide.xml"}
+            xmltv_data, mimetype="application/xml", headers=XMLTV_HEADERS
         )
 
     # Replace image URLs in the XMLTV content with proxy URLs
@@ -152,7 +160,7 @@ def generate_xmltv():
 
     # Return the XMLTV data
     return Response(
-        xmltv_data, mimetype="application/xml", headers={"Content-Disposition": "attachment; filename=guide.xml"}
+        xmltv_data, mimetype="application/xml", headers=XMLTV_HEADERS
     )
 
 

@@ -16,6 +16,10 @@ EXPOSE 5000
 # Define environment variable
 ENV FLASK_APP=run.py
 
+# Provider responses are cached here (shared by all gunicorn workers).
+# Mount a volume on it to keep the cache when the container is recreated.
+ENV CACHE_DIR=/app/cache
+
 # --max-requests recycles each worker after ~250 requests so the large transient
 # allocations from full-catalog M3U/VOD generation are returned to the OS instead
 # of ratcheting RSS up forever. --timeout 0 stays for long-lived live-stream proxying.

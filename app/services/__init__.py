@@ -1,4 +1,5 @@
 """Services package"""
+from . import cache
 from .m3u_generator import generate_episodes_playlist, generate_m3u_playlist
 from .xtream_api import (
     fetch_api_data,
@@ -9,6 +10,7 @@ from .xtream_api import (
 )
 
 __all__ = [
+    'cache',
     'fetch_api_data',
     'validate_xtream_credentials',
     'fetch_categories_and_channels',

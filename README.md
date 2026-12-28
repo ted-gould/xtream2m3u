@@ -111,6 +111,19 @@ The easiest way to use xtream2m3u is via the web interface at `http://localhost:
 *   `PORT`: [Optional] Port to run the server on (default: 5000).
 *   `XTREAM_URL`, `XTREAM_USERNAME`, `XTREAM_PASSWORD`: [CLI only] Credentials read by `cli.py` when the matching flags aren't passed.
 
+### Caching
+Responses from your provider (category lists, stream lists and series episode lists) are cached on disk and shared by all server workers and `cli.py`. Each entry is kept for 3 days. Once an entry is more than an hour old, the next request still gets the cached copy straight away, and the app fetches a new one in the background for the request after that. A nightly refresh is therefore quick, and its data is at most a day old. Errors are never cached. The XMLTV guide isn't cached on the server, because it changes daily.
+
+*   `CACHE_ENABLED`: Set to `false` to turn the cache off (default: `true`).
+*   `CACHE_DIR`: Where the cache is stored (default: the system temp dir, `/app/cache` in Docker).
+*   `CACHE_TTL`: Seconds an entry is kept after it was last fetched (default: `259200`, 3 days).
+*   `CACHE_REFRESH_AFTER`: Age in seconds after which a cached entry is refreshed in the background (default: `3600`).
+*   `CACHE_SIZE_LIMIT_MB`: Disk cap for the cache; least recently used entries are removed first (default: `2048`).
+
+When `cli.py` serves stale data, it writes the playlist first and then waits for the background refreshes to finish before it exits.
+
+Proxied logos are sent with `Cache-Control: public, max-age=259200` and the XMLTV guide with `max-age=3600`, so players and reverse proxies can reuse them.
+
 ### Command-Line Interface
 The `cli.py` script generates playlists without needing the web server running. It accepts the same filter options as the `/m3u` endpoint, reads credentials from environment variables (or flags), and writes the playlist to stdout or a file.
 

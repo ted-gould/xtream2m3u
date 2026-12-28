@@ -28,6 +28,7 @@ import sys
 import json as _json
 
 from app.services import (
+    cache,
     fetch_categories_and_channels,
     fetch_series_listing,
     generate_episodes_playlist,
@@ -154,6 +155,8 @@ def main():
                 "category_name": category_name,
             })
         sys.stdout.write(_json.dumps(result, indent=2, ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+        cache.wait_for_refreshes()
         return
 
     # --series ID1,ID2: fetch episodes for those specific series only
@@ -220,6 +223,11 @@ def main():
             for chunk in m3u:
                 f.write(chunk)
         print(f"Wrote playlist to {args.output}", file=sys.stderr)
+
+    # Cached data older than CACHE_REFRESH_AFTER was served as is and is being
+    # refetched in the background. The playlist is already written; stay alive
+    # until that finishes so the next run starts from fresh data.
+    cache.wait_for_refreshes()
 
 
 if __name__ == "__main__":

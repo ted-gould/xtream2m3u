@@ -10,4 +10,9 @@ services:
     environment:
       - FLASK_ENV=production
       # - PROXY_URL=https://your-domain.com
+      # - CACHE_TTL=259200          # keep cached provider data 3 days
+      # - CACHE_REFRESH_AFTER=3600  # refresh in the background once older than 1h
+    # Uncomment to keep the response cache when the container is recreated
+    # volumes:
+    #   - ./cache:/app/cache
     restart: unless-stopped

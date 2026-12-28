@@ -8,6 +8,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import requests
 from fake_useragent import UserAgent
 
+from .cache import cached_fetch
+
 logger = logging.getLogger(__name__)
 
 
@@ -109,7 +111,7 @@ def fetch_api_endpoint(url_info):
     try:
         logger.info(f"🚀 Fetching {name}...")
         start_time = time.time()
-        data = fetch_api_data(url, timeout=timeout)
+        data = cached_fetch(url, lambda u: fetch_api_data(u, timeout=timeout), label=name)
         end_time = time.time()
 
         if isinstance(data, list):
@@ -128,7 +130,9 @@ def fetch_series_episodes(url, username, password, series_id):
     start_time = time.time()
     try:
         # Use a shorter timeout for individual series as we might fetch many
-        data = fetch_api_data(api_url, timeout=20)
+        data = cached_fetch(
+            api_url, lambda u: fetch_api_data(u, timeout=20), label=f"episodes for series {series_id}"
+        )
 
         # Check if we got a valid response with episodes
         # The API returns 'episodes' as a dict {season_num: [episodes]}

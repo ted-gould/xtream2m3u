@@ -3,3 +3,4 @@ requests
 gunicorn
 fake-useragent
 dnspython
+diskcache
