@@ -65,6 +65,27 @@ class RouteTest(unittest.TestCase):
         self.assertEqual(fetch.call_args.kwargs["wanted_groups"], ["NETFLIX SERIES", "US| NEWS"])
         self.assertTrue(fetch.call_args.kwargs["include_series"])  # legacy include_vod implies series
 
+    def test_m3u_sends_headers_before_fetching(self):
+        fetch = MagicMock(return_value=([], [], None, None))
+        with patch("app.routes.api.fetch_categories_and_channels", fetch):
+            r = self.client.get("/m3u?url=http://h&username=u&password=p&include_vod=true")
+            self.assertEqual(r.status_code, 200)
+            chunks = iter(r.response)
+            self.assertEqual(next(chunks), b"#EXTM3U\n")
+            fetch.assert_not_called()  # slow work happens after the headers are out
+            rest = b"".join(chunks)
+        fetch.assert_called_once()
+        self.assertNotIn(b"#EXTM3U", rest)  # header emitted exactly once
+
+    def test_m3u_fetch_error_is_reported_in_body(self):
+        fetch = MagicMock(return_value=(None, None, '{"error": "API Fetch Error"}', 500))
+        with patch("app.routes.api.fetch_categories_and_channels", fetch):
+            r = self.client.get("/m3u?url=http://h&username=u&password=p")
+            body = r.get_data(as_text=True)
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(body.startswith("#EXTM3U\n# ERROR 500: "))
+        self.assertIn("API Fetch Error", body)
+
     def test_m3u_post_passes_wanted_groups(self):
         fetch = MagicMock(return_value=([], [], None, None))
         with patch("app.routes.api.fetch_categories_and_channels", fetch):
