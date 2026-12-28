@@ -35,16 +35,16 @@ class TestM3UGenerator(unittest.TestCase):
             return series_id, episodes_list
 
         with patch('app.services.m3u_generator.fetch_series_episodes', side_effect=mock_fetch):
-            playlist = generate_m3u_playlist(
+            playlist = "".join(generate_m3u_playlist(
                 url=url,
                 username=username,
                 password=password,
                 server_url=server_url,
                 categories=categories,
                 streams=streams,
-                include_vod=True,
+                include_series=True,
                 no_stream_proxy=True
-            )
+            ))
 
             # Assertions
             self.assertIn("#EXTM3U", playlist)
@@ -80,16 +80,16 @@ class TestM3UGenerator(unittest.TestCase):
             return series_id, episodes_list
 
         with patch('app.services.m3u_generator.fetch_series_episodes', side_effect=mock_fetch):
-            playlist = generate_m3u_playlist(
+            playlist = "".join(generate_m3u_playlist(
                 url=url,
                 username=username,
                 password=password,
                 server_url=server_url,
                 categories=categories,
                 streams=streams,
-                include_vod=True,
+                include_series=True,
                 no_stream_proxy=True
-            )
+            ))
 
             # Assertions
             self.assertIn("No Season Series - S01E01 - Ep X", playlist)
@@ -137,16 +137,16 @@ class TestM3UGenerator(unittest.TestCase):
             return series_id, episodes_list
 
         with patch('app.services.m3u_generator.fetch_series_episodes', side_effect=mock_fetch):
-            playlist = generate_m3u_playlist(
+            playlist = "".join(generate_m3u_playlist(
                 url=url,
                 username=username,
                 password=password,
                 server_url=server_url,
                 categories=categories,
                 streams=streams,
-                include_vod=True,
+                include_series=True,
                 no_stream_proxy=True
-            )
+            ))
 
             # Assertions for Movie
             self.assertIn('added="1672531200"', playlist)

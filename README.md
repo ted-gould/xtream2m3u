@@ -46,6 +46,7 @@ Many IPTV providers use the Xtream API, which isn't directly compatible with all
 *   **Custom Playlists:** Filter channels by including or excluding specific groups.
 *   **VOD Support:** Optionally include Movies and Series in your playlist.
 *   **Stream Proxying:** built-in proxy to handle CORS issues or hide upstream URLs.
+*   **Catchup Support:** Optional emission of `catchup` tags for channels with `tv_archive` enabled, allowing timeshift/recording playback in compatible players (Kodi IPTV Simple Client, TiviMate, etc.).
 *   **Custom DNS:** Uses reliable DNS resolvers (Cloudflare, Google) to ensure connection stability.
 *   **XMLTV EPG:** Generates a compatible XMLTV guide for your playlist.
 *   **Docker Ready:** Simple deployment with Docker and Docker Compose.
@@ -108,6 +109,34 @@ The easiest way to use xtream2m3u is via the web interface at `http://localhost:
 ### Environment Variables
 *   `PROXY_URL`: [Optional] Set a custom base URL for proxied content (useful if running behind a reverse proxy).
 *   `PORT`: [Optional] Port to run the server on (default: 5000).
+*   `XTREAM_URL`, `XTREAM_USERNAME`, `XTREAM_PASSWORD`: [CLI only] Credentials read by `cli.py` when the matching flags aren't passed.
+
+### Command-Line Interface
+The `cli.py` script generates playlists without needing the web server running. It accepts the same filter options as the `/m3u` endpoint, reads credentials from environment variables (or flags), and writes the playlist to stdout or a file.
+
+```bash
+# Configure credentials once
+export XTREAM_URL=http://iptv.example.com:8080
+export XTREAM_USERNAME=myuser
+export XTREAM_PASSWORD=mypass
+
+# Live channels only (default), filtered
+python cli.py --wanted-groups "Sports*,News" --enable-catchup -o playlist.m3u
+
+# Movies only, no live channels
+python cli.py --no-include-live --include-vod -o movies.m3u
+
+# List all series as JSON, then build a playlist for specific ones
+python cli.py --list-series > catalog.json
+python cli.py --series 30350,30351,30352 -o my_shows.m3u
+
+# Combine with cron for periodic refresh
+0 */6 * * * python /path/to/cli.py --wanted-groups "..." -o /var/iptv/list.m3u
+```
+
+The "API URL Builder" on the website also outputs a ready-to-paste CLI command alongside the URL, so you can configure your filter visually and copy the equivalent command.
+
+Run `python cli.py --help` for the full flag list.
 
 ## API Documentation
 
@@ -123,18 +152,24 @@ For advanced users or automation, you can use the API endpoints directly.
 | `password` | string | Yes | IPTV Password |
 | `unwanted_groups` | string | No | Comma-separated list of groups to **exclude** |
 | `wanted_groups` | string | No | Comma-separated list of groups to **include** (takes precedence) |
-| `include_vod` | boolean | No | Set `true` to include Movies & Series (default: `false`) |
+| `include_live` | boolean | No | Set `false` to omit live channels (default: `true`) |
+| `include_vod` | boolean | No | Set `true` to include movies (default: `false`) |
+| `include_series` | boolean | No | Set `true` to include TV series (default: `false`) |
 | `nostreamproxy` | boolean | No | Set `true` to disable stream proxying (direct links) |
 | `proxy_url` | string | No | Custom base URL for proxied streams |
-| `include_channel_id` | boolean | No | Set `true` to include `epg_channel_id` tag |
-| `channel_id_tag` | string | No | Custom tag name for channel ID (default: `channel-id`) |
+| `include_channel_id` | boolean | No | Add an extra channel-id tag (live channels already get `tvg-id` by default; this is for adding a second, custom-named tag) |
+| `channel_id_tag` | string | No | Custom tag name for the extra channel id added by `include_channel_id` (default: `channel-id`). Ignored if set to `tvg-id` since that's already emitted. |
+| `enable_catchup` | boolean | No | Set `true` to emit catchup/timeshift tags for archive-enabled channels. **Note:** catchup channels bypass the stream proxy (URLs stay raw) so players can construct timeshift URLs. |
+| `no_tvg_id` | boolean | No | Set `true` to omit the `tvg-id` tag on live channels. Some players (e.g. Emby) surface `tvg-id` as a visible channel number — enable this if you'd rather have none. |
 
 **Wildcard Support:** `unwanted_groups` and `wanted_groups` support `*` (wildcard) and `?` (single char).
 *   Example: `*Sports*` matches "Sky Sports", "BeIN Sports", etc.
 
+> **Note on `include_vod`:** for backwards compatibility, `include_vod=true` alone (without an explicit `include_series` value) still pulls in both movies AND series, matching the pre-split behavior. Pass `include_series=false` explicitly to get movies only.
+
 **Example:**
 ```
-http://localhost:5000/m3u?url=http://iptv.com&username=user&password=pass&wanted_groups=Sports*,News&include_vod=true
+http://localhost:5000/m3u?url=http://iptv.com&username=user&password=pass&wanted_groups=Sports*,News&include_vod=true&include_series=true
 ```
 
 ### 2. Generate XMLTV Guide
@@ -157,11 +192,44 @@ Returns a JSON list of all available categories.
 | `url` | string | Yes | IPTV Service URL |
 | `username` | string | Yes | IPTV Username |
 | `password` | string | Yes | IPTV Password |
-| `include_vod` | boolean | No | Set `true` to include VOD categories |
+| `include_live` | boolean | No | Set `false` to omit live categories (default: `true`) |
+| `include_vod` | boolean | No | Set `true` to include movie categories |
+| `include_series` | boolean | No | Set `true` to include series categories |
 
-### 4. Proxy Endpoints
+### 4. List Series
+`GET /series`
+
+Returns a JSON array of available series — fast, no episode fetching. Useful for picking a subset to then request from `/episodes`.
+
+| Parameter | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `url`, `username`, `password` | string | Yes | Xtream credentials |
+| `wanted_groups` | string | No | Comma-separated category patterns to include (wildcards supported) |
+| `unwanted_groups` | string | No | Comma-separated category patterns to exclude |
+
+Response shape:
+```json
+[
+  {"series_id": 30350, "name": "Some Show", "category_id": "85", "category_name": "Drama"},
+  ...
+]
+```
+
+### 5. Episodes Playlist
+`GET /episodes?series=ID1,ID2,ID3`
+
+Returns an M3U playlist containing every episode of the requested series IDs — much faster than `/m3u?include_series=true` when you only care about a handful of shows.
+
+| Parameter | Type | Required | Description |
+| :--- | :--- | :--- | :--- |
+| `url`, `username`, `password` | string | Yes | Xtream credentials |
+| `series` | string | Yes | Comma-separated series IDs (e.g. `30350,30351,30352`) |
+| `nostreamproxy` | boolean | No | Set `true` to disable stream proxying |
+| `proxy_url` | string | No | Custom base URL for proxied streams |
+
+### 6. Proxy Endpoints
 *   `GET /image-proxy/<encoded_url>`: Proxies images (logos, covers).
-*   `GET /stream-proxy/<encoded_url>`: Proxies video streams.
+*   `GET /stream-proxy/<encoded_url>`: Proxies video streams. For **live** TS streams the proxy reconnects transparently when the provider's short-lived, rotating token URL expires, so playback isn't cut off (commonly seen as a freeze after ~10 minutes). VOD/series keep a single connection.
 
 ## License
 
