@@ -195,6 +195,7 @@ def main():
             include_vod=args.include_vod,
             include_series=args.include_series,
             for_m3u=True,
+            wanted_groups=wanted_groups,
         )
         if error_json:
             print(f"Failed to fetch data: {error_json}", file=sys.stderr)

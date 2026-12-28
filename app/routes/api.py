@@ -227,7 +227,7 @@ def generate_m3u():
     categories, streams, error_json, error_code = fetch_categories_and_channels(
         url, username, password,
         include_live=include_live, include_vod=include_vod, include_series=include_series,
-        for_m3u=True,
+        for_m3u=True, wanted_groups=wanted_groups,
     )
     if error_json:
         return error_json, error_code, {"Content-Type": "application/json"}

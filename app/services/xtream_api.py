@@ -8,6 +8,8 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import requests
 from fake_useragent import UserAgent
 
+from app.utils import group_matches
+
 from . import cache
 from .cache import cached_fetch
 
@@ -176,16 +178,113 @@ def fetch_series_episodes(url, username, password, series_id, version=None):
         return series_id, None
 
 
+# Above this share of a type's categories, one full list beats many small calls.
+PER_CATEGORY_MAX_SHARE = 0.5
+
+
+def select_categories(categories, prefix, wanted_groups):
+    """The category IDs of one content type that the playlist filter keeps.
+
+    Applies the same test as generate_m3u_playlist: a stream is kept when a
+    wanted group matches its category name or its group title (prefix +
+    name). Returns None when fetching by category isn't worth it or isn't
+    safe, meaning: fetch the full list.
+    """
+    if not isinstance(categories, list) or not categories:
+        return None
+
+    def wanted(name):
+        return any(group_matches(name, w) or group_matches(f"{prefix}{name}", w) for w in wanted_groups)
+
+    # Streams with an unknown category are filed as "Uncategorized"; only the
+    # full list can find those.
+    if wanted("Uncategorized"):
+        return None
+
+    ids = [str(c.get("category_id")) for c in categories if wanted(c.get("category_name", ""))]
+    if len(ids) > len(categories) * PER_CATEGORY_MAX_SHARE:
+        return None
+    return ids
+
+
+def fetch_streams_for_groups(list_endpoint, categories, prefix, wanted_groups):
+    """Fetch a VOD or series list for just the categories the filter keeps.
+
+    list_endpoint is the full-list endpoint tuple (url, name, timeout[, cache
+    options]); each category is fetched as that URL plus &category_id=, with
+    the same cache options, so each category has its own cache entry and
+    (jittered) refresh time. Falls back to the full list when the filter keeps
+    most categories, when a category fetch fails, or when the provider
+    ignores category_id.
+    """
+    list_url, name, timeout, *rest = list_endpoint
+    cache_options = rest[0] if rest else {}
+
+    def full_list():
+        logger.warning(f"🐌 Fetching the full {name} list...")
+        return fetch_api_endpoint(list_endpoint)[1]
+
+    ids = select_categories(categories, prefix, wanted_groups)
+    if ids is None:
+        return full_list()
+    if not ids:
+        logger.info(f"⚡ No {name} categories match the wanted groups; skipping {name}")
+        return []
+
+    logger.info(f"⚡ Fetching {name} for {len(ids)} of {len(categories)} categories")
+    endpoints = [
+        (f"{list_url}&category_id={urllib.parse.quote(cid)}", f"{name} [category {cid}]", timeout, cache_options)
+        for cid in ids
+    ]
+
+    def check(cid, data):
+        if not isinstance(data, list):
+            return False
+        if any(str(item.get("category_id")) != cid for item in data if isinstance(item, dict)):
+            logger.warning(f"Provider ignores category_id for {name}; using the full list instead")
+            return False
+        return True
+
+    # Probe with one category first: a provider that ignores category_id would
+    # otherwise send the whole catalog once per category.
+    first = fetch_api_endpoint(endpoints[0])[1]
+    if not check(ids[0], first):
+        return full_list()
+
+    by_category = {ids[0]: first}
+    with ThreadPoolExecutor(max_workers=10) as executor:
+        futures = {executor.submit(fetch_api_endpoint, ep): cid for ep, cid in zip(endpoints[1:], ids[1:])}
+        for future in as_completed(futures):
+            data = future.result()[1]
+            if not check(futures[future], data):
+                return full_list()
+            by_category[futures[future]] = data
+
+    # Keep the provider's category order so the playlist is stable run to run,
+    # and list a series or movie that is in two wanted categories only once.
+    unique, seen = [], set()
+    for item in (item for cid in ids for item in by_category[cid]):
+        item_id = item.get("series_id") or item.get("stream_id")
+        if item_id is None or item_id not in seen:
+            seen.add(item_id)
+            unique.append(item)
+    return unique
+
+
 def fetch_categories_and_channels(
     url, username, password,
     include_live=True, include_vod=False, include_series=False,
-    for_m3u=False,
+    for_m3u=False, wanted_groups=None,
 ):
     """Fetch categories and channels from the Xtream API using concurrent requests
 
     Each content type can be toggled independently. Set for_m3u=True to fetch
     the heavy VOD/series stream lists needed for M3U generation; the /categories
     endpoint leaves this off so the UI loads quickly.
+
+    With wanted_groups, the VOD and series lists are fetched only for the
+    categories the playlist filter would keep (see fetch_streams_for_groups);
+    nothing outside them would make it into the playlist anyway.
     """
     all_categories = []
     all_streams = []
@@ -193,6 +292,8 @@ def fetch_categories_and_channels(
     try:
         # Prepare all API endpoints to fetch concurrently
         api_endpoints = []
+        # Stream lists that wait for their category list, to fetch by group
+        deferred = []
 
         if include_live:
             api_endpoints.extend([
@@ -211,11 +312,13 @@ def fetch_categories_and_channels(
                  "vod_categories", 60),
             )
             if for_m3u:
-                logger.warning("🐌 Fetching massive VOD streams for M3U generation...")
-                api_endpoints.append(
-                    (f"{url}/player_api.php?username={username}&password={password}&action=get_vod_streams",
-                     "vod_streams", 240),
-                )
+                vod_list = (f"{url}/player_api.php?username={username}&password={password}&action=get_vod_streams",
+                            "vod_streams", 240)
+                if wanted_groups:
+                    deferred.append((vod_list, "vod_categories", "VOD - "))
+                else:
+                    logger.warning("🐌 Fetching massive VOD streams for M3U generation...")
+                    api_endpoints.append(vod_list)
 
         if include_series:
             api_endpoints.append(
@@ -223,11 +326,13 @@ def fetch_categories_and_channels(
                  "series_categories", 60),
             )
             if for_m3u:
-                logger.warning("🐌 Fetching massive series list for M3U generation...")
-                api_endpoints.append(
-                    (f"{url}/player_api.php?username={username}&password={password}&action=get_series",
-                     "series", 240, FRESH),
-                )
+                series_list = (f"{url}/player_api.php?username={username}&password={password}&action=get_series",
+                               "series", 240, FRESH)
+                if wanted_groups:
+                    deferred.append((series_list, "series_categories", "Series - "))
+                else:
+                    logger.warning("🐌 Fetching massive series list for M3U generation...")
+                    api_endpoints.append(series_list)
 
         # Fetch all endpoints concurrently using ThreadPoolExecutor
         logger.info(f"Starting concurrent fetch of {len(api_endpoints)} API endpoints...")
@@ -242,6 +347,18 @@ def fetch_categories_and_channels(
             for future in as_completed(future_to_name):
                 name, data = future.result()
                 results[name] = data
+
+        if deferred:
+            with ThreadPoolExecutor(max_workers=len(deferred)) as executor:
+                futures = {
+                    executor.submit(
+                        fetch_streams_for_groups,
+                        list_endpoint, results.get(categories_name), prefix, wanted_groups,
+                    ): list_endpoint[1]
+                    for list_endpoint, categories_name, prefix in deferred
+                }
+                for future in as_completed(futures):
+                    results[futures[future]] = future.result()
 
         logger.info("All concurrent API calls completed!")
 

@@ -119,6 +119,8 @@ Responses from your provider are cached on disk and shared by all server workers
 *   **Everything else** (live and VOD lists, categories): once an entry is about an hour old (randomized by ±20% so entries don't all expire together), the next request still gets the cached copy straight away, and a new one is fetched in the background. A nightly run is therefore quick, and this data is at most a day old.
 *   **Not cached on the server:** the XMLTV guide, because it changes daily, and the login check.
 
+When `wanted_groups` is set, the movie and series lists are fetched only for the categories your filter keeps (using the provider's `category_id` option), instead of downloading the whole catalog and discarding most of it. Each category gets its own cache entry and its own randomized refresh time. The full list is still used when the filter keeps more than half the categories of a type, when a pattern would also match "Uncategorized", when a category fetch fails, or when the provider turns out to ignore `category_id`.
+
 *   `CACHE_ENABLED`: Set to `false` to turn the cache off (default: `true`).
 *   `CACHE_DIR`: Where the cache is stored (default: the system temp dir, `/app/cache` in Docker).
 *   `CACHE_TTL`: Seconds an entry is kept after it was last fetched (default: `259200`, 3 days). The episode safety refresh runs between 1/3 and 5/6 of this.
