@@ -25,10 +25,22 @@ class SelectCategoriesTest(unittest.TestCase):
         self.assertEqual(select_categories(CATEGORIES, "Series - ", ["US| NEWS"]), [])
 
     def test_most_categories_means_full_list(self):
-        self.assertIsNone(select_categories(CATEGORIES, "Series - ", ["SERIES"]))
+        # 3 of 5 categories, and nothing that matches "Uncategorized".
+        wanted = ["NETFLIX", "DISNEY", "ARABIC"]
+        self.assertIsNone(select_categories(CATEGORIES, "Series - ", wanted))
+
+    def test_exactly_half_still_fetches_by_category(self):
+        cats = CATEGORIES[:4]
+        self.assertEqual(select_categories(cats, "Series - ", ["NETFLIX", "DISNEY"]), ["1", "2"])
 
     def test_pattern_matching_uncategorized_means_full_list(self):
-        self.assertIsNone(select_categories(CATEGORIES, "Series - ", ["Series - *"]))
+        # Only one real category matches, so only the Uncategorized rule applies.
+        wanted = ["Series - Uncategorized", "NETFLIX"]
+        self.assertIsNone(select_categories(CATEGORIES, "Series - ", wanted))
+
+    def test_broad_word_also_catches_uncategorized(self):
+        # "SERIES" matches the "Series - " prefix of every group title.
+        self.assertIsNone(select_categories(CATEGORIES, "Series - ", ["SERIES"]))
 
     def test_missing_categories_means_full_list(self):
         self.assertIsNone(select_categories(None, "Series - ", ["NETFLIX"]))

@@ -1,32 +1,17 @@
 import os
-import tempfile
+import threading
 import time
 import unittest
 from unittest.mock import patch
 
 from app.services import cache
+from cache_fixture import TempCacheTestCase
 
 
-class CacheTestCase(unittest.TestCase):
+class CacheBase(TempCacheTestCase):
     def setUp(self):
-        self._tmp = tempfile.TemporaryDirectory()
-        self._patches = [
-            patch.object(cache, "CACHE_DIR", self._tmp.name),
-            patch.object(cache, "ENABLED", True),
-            patch.object(cache, "REFRESH_AFTER", 3600),
-            patch.object(cache, "_cache", None),
-        ]
-        for p in self._patches:
-            p.start()
+        super().setUp()
         self.calls = []
-
-    def tearDown(self):
-        cache.wait_for_refreshes(timeout=5)
-        if cache._cache is not None:
-            cache._cache.close()
-        for p in reversed(self._patches):
-            p.stop()
-        self._tmp.cleanup()
 
     def fetcher(self, result):
         def fetch(url):
@@ -34,6 +19,8 @@ class CacheTestCase(unittest.TestCase):
             return result() if callable(result) else result
         return fetch
 
+
+class CacheTestCase(CacheBase):
     def test_miss_then_hit(self):
         fetch = self.fetcher([{"id": 1}])
         self.assertEqual(cache.cached_fetch("http://a/x", fetch), [{"id": 1}])
@@ -123,6 +110,89 @@ class CacheTestCase(unittest.TestCase):
             cache.cached_fetch("http://a/x", self.fetcher([1]))
         self.assertEqual(len(self.calls), 2)
         self.assertFalse(os.listdir(self._tmp.name))
+
+
+class CacheFailureTest(CacheBase):
+    """The cache must never turn a working provider into a failed request."""
+
+    def test_invalid_env_setting_uses_default(self):
+        with patch.dict(os.environ, {"CACHE_TTL": "three days"}):
+            self.assertEqual(cache._env_int("CACHE_TTL", 42), 42)
+        with patch.dict(os.environ, {"CACHE_TTL": "60"}):
+            self.assertEqual(cache._env_int("CACHE_TTL", 42), 60)
+
+    def test_write_failure_still_returns_data(self):
+        with patch.object(cache._get_cache(), "set", side_effect=OSError("disk full")):
+            self.assertEqual(cache.cached_fetch("http://a/x", self.fetcher([1])), [1])
+
+    def test_unavailable_cache_fetches_directly(self):
+        with patch.object(cache, "_get_cache", side_effect=OSError("no such dir")):
+            self.assertEqual(cache.cached_fetch("http://a/x", self.fetcher([1])), [1])
+            self.assertEqual(cache.cached_fetch("http://a/x", self.fetcher([1])), [1])
+        self.assertEqual(len(self.calls), 2)
+
+    def test_background_fetch_exception_keeps_cached_copy(self):
+        def fetch(url):
+            self.calls.append(url)
+            if len(self.calls) > 1:
+                raise RuntimeError("provider exploded")
+            return ["good"]
+
+        cache.cached_fetch("http://a/x", fetch, refresh_after=0)
+        cache.cached_fetch("http://a/x", fetch)
+        cache.wait_for_refreshes(timeout=5)
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(cache._pending, {})
+        self.assertEqual(cache.cached_fetch("http://a/x", fetch), ["good"])
+
+
+class RefreshCoordinationTest(CacheBase):
+    def test_refresh_skipped_while_another_worker_holds_the_lock(self):
+        fetch = self.fetcher(["v"])
+        cache.cached_fetch("http://a/x", fetch, refresh_after=0)
+        key = cache._key("http://a/x")
+        cache._get_cache().add(cache._LOCK_PREFIX + key, "other-worker")
+        cache.cached_fetch("http://a/x", fetch)
+        cache.wait_for_refreshes(timeout=5)
+        self.assertEqual(len(self.calls), 1)  # only the original fetch
+
+    def test_lock_is_released_so_the_next_refresh_runs(self):
+        fetch = self.fetcher(["v"])
+        cache.cached_fetch("http://a/x", fetch, refresh_after=0)
+        for _ in range(2):
+            cache.cached_fetch("http://a/x", fetch, refresh_after=0)
+            cache.wait_for_refreshes(timeout=5)
+        self.assertEqual(len(self.calls), 3)
+
+    def test_repeated_stale_hits_queue_one_refresh(self):
+        release = threading.Event()
+
+        def slow_fetch(url):
+            self.calls.append(url)
+            if len(self.calls) > 1:
+                release.wait(5)
+            return ["v"]
+
+        cache.cached_fetch("http://a/x", slow_fetch, refresh_after=0)
+        for _ in range(5):
+            cache.cached_fetch("http://a/x", slow_fetch)
+        release.set()
+        cache.wait_for_refreshes(timeout=5)
+        self.assertEqual(len(self.calls), 2)
+
+
+class EpisodeSafetyRefreshTest(CacheBase):
+    def test_window_is_inside_the_ttl(self):
+        low, high = cache.episode_safety_refresh()
+        self.assertEqual((low, high), (cache.TTL / 3, cache.TTL * 5 / 6))
+        self.assertLess(high, cache.TTL)
+
+    def test_stored_refresh_time_falls_in_the_window(self):
+        low, high = cache.episode_safety_refresh()
+        for i in range(20):
+            cache.cached_fetch(f"http://a/{i}", self.fetcher({}), version="1", refresh_after=(low, high))
+            stored_at, refresh_at, _ = cache._get_cache().get(cache._key(f"http://a/{i}", "1"))
+            self.assertTrue(low <= refresh_at - stored_at <= high)
 
 
 class EpisodeVersionTest(unittest.TestCase):
