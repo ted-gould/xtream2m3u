@@ -25,6 +25,7 @@ def generate_m3u_playlist(
     enable_catchup=False,
     include_tvg_id=True,
     proxy_url=None,
+    header=True,
 ):
     """
     Generate an M3U playlist from Xtream API data
@@ -47,10 +48,17 @@ def generate_m3u_playlist(
             False to omit it entirely — some players (e.g. Emby) derive a visible
             channel number from tvg-id, and not every user wants one (issue #25).
         proxy_url: Proxy URL for images and streams
+        header: Whether to emit the leading #EXTM3U line. Callers that have
+            already sent it (to get response headers out early) pass False.
 
-    Returns:
-        M3U playlist string
+    Yields:
+        M3U playlist lines
     """
+    # Emit the header before any slow work (episode fetching) so a streaming
+    # response starts right away instead of leaving the client waiting.
+    if header:
+        yield "#EXTM3U\n"
+
     # Create category name lookup
     category_names = {cat["category_id"]: cat["category_name"] for cat in categories}
 
@@ -146,8 +154,6 @@ def generate_m3u_playlist(
                 logger.info(
                     f"✅ Fetched episodes for {len(series_episodes_map)} series"
                 )
-
-    yield "#EXTM3U\n"
 
     for stream in streams:
         content_type = stream.get("content_type", "live")
@@ -414,8 +420,9 @@ def generate_episodes_playlist(
             lists be reused until the series changes
         category_names: dict mapping category_id -> category_name
     """
+    # Header first, so the response starts before the episode fetches.
+    yield "#EXTM3U\n"
     if not series_ids:
-        yield "#EXTM3U\n"
         return
 
     logger.info(f"Fetching episodes for {len(series_ids)} series concurrently...")
@@ -433,7 +440,6 @@ def generate_episodes_playlist(
             if episodes:
                 episodes_map[sid] = episodes
 
-    yield "#EXTM3U\n"
     episode_count = 0
 
     for sid in series_ids:

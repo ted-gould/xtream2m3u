@@ -223,39 +223,49 @@ def generate_m3u():
     if error_json:
         return error_json, error_code, {"Content-Type": "application/json"}
 
-    # Fetch categories and channels
-    categories, streams, error_json, error_code = fetch_categories_and_channels(
-        url, username, password,
-        include_live=include_live, include_vod=include_vod, include_series=include_series,
-        for_m3u=True, wanted_groups=wanted_groups,
-    )
-    if error_json:
-        return error_json, error_code, {"Content-Type": "application/json"}
-
     # Extract user info and server URL
-    username = user_data["user_info"]["username"]
-    password = user_data["user_info"]["password"]
-
+    username_real = user_data["user_info"]["username"]
+    password_real = user_data["user_info"]["password"]
     server_url = f"http://{user_data['server_info']['url']}:{user_data['server_info']['port']}"
 
-    # Generate M3U playlist
-    m3u_playlist = generate_m3u_playlist(
-        url=url,
-        username=username,
-        password=password,
-        server_url=server_url,
-        categories=categories,
-        streams=streams,
-        wanted_groups=wanted_groups,
-        unwanted_groups=unwanted_groups,
-        no_stream_proxy=no_stream_proxy,
-        include_series=include_series,
-        include_channel_id=include_channel_id,
-        channel_id_tag=channel_id_tag,
-        enable_catchup=enable_catchup,
-        include_tvg_id=not no_tvg_id,
-        proxy_url=proxy_url
-    )
+    def stream_playlist():
+        # Send the header line first: it flushes the response status and
+        # headers to the client before the slow catalog and episode fetches,
+        # so clients don't time out waiting for headers (they can take minutes
+        # with VOD/series enabled).
+        yield "#EXTM3U\n"
+
+        categories, streams, error_json, error_code = fetch_categories_and_channels(
+            url, username, password,
+            include_live=include_live, include_vod=include_vod, include_series=include_series,
+            for_m3u=True, wanted_groups=wanted_groups,
+        )
+        if error_json:
+            # The 200 status has already been sent; report the failure in the
+            # playlist as an M3U comment and stop.
+            logger.error(f"M3U generation failed after headers were sent ({error_code}): {error_json}")
+            details = " ".join(str(error_json).split())
+            yield f"# ERROR {error_code}: {details}\n"
+            return
+
+        yield from generate_m3u_playlist(
+            url=url,
+            username=username_real,
+            password=password_real,
+            server_url=server_url,
+            categories=categories,
+            streams=streams,
+            wanted_groups=wanted_groups,
+            unwanted_groups=unwanted_groups,
+            no_stream_proxy=no_stream_proxy,
+            include_series=include_series,
+            include_channel_id=include_channel_id,
+            channel_id_tag=channel_id_tag,
+            enable_catchup=enable_catchup,
+            include_tvg_id=not no_tvg_id,
+            proxy_url=proxy_url,
+            header=False,
+        )
 
     # Determine filename based on content included
     filename = "FullPlaylist.m3u" if (include_vod or include_series) else "LiveStream.m3u"
@@ -268,7 +278,7 @@ def generate_m3u():
         "Access-Control-Allow-Headers": "Content-Type"
     }
 
-    return Response(m3u_playlist, mimetype="audio/x-scpls", headers=headers)
+    return Response(stream_playlist(), mimetype="audio/x-scpls", headers=headers)
 
 
 @api_bp.route("/series", methods=["GET"])
